@@ -25,6 +25,7 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
+  const [imageRetryKey, setImageRetryKey] = useState(0);
 
   /* Menandai lunas tidak bisa dibatalkan dari layar ini: setelah PAID, tombol
      setujui dan tolak hilang, dan backend menolak perubahan status apa pun. Karena
@@ -52,6 +53,7 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
       setNotes("");
       setError(null);
       setImageError(false);
+      setImageRetryKey(0);
     }
   }
 
@@ -65,6 +67,10 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
     (rawResolvedUrl.startsWith("http://") || rawResolvedUrl.startsWith("https://"))
       ? `${rawResolvedUrl}${rawResolvedUrl.includes("?") ? "&" : "?"}t=${cacheBust}`
       : rawResolvedUrl;
+  const imageDisplayUrl =
+    resolvedImageUrl && imageRetryKey > 0
+      ? `${resolvedImageUrl}${resolvedImageUrl.includes("?") ? "&" : "?"}r=${imageRetryKey}`
+      : resolvedImageUrl;
   const isPending = payment.status === "PENDING_VERIFICATION";
   const statusConfig = PAYMENT_STATUS[payment.status] ?? {
     label: payment.status,
@@ -72,7 +78,7 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
   };
 
   async function handleVerify(action: "APPROVE" | "REJECT") {
-    if (!payment) return;
+    if (!payment || isSubmitting) return;
     if (action === "REJECT" && !notes.trim()) {
       setError("Mohon isi alasan penolakan pada kolom catatan verifikasi.");
       return;
@@ -197,18 +203,18 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
                 Bukti Transfer Pelanggan
               </p>
               <div className="relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden rounded-md border border-rule-strong bg-canvas p-2">
-                {resolvedImageUrl && !imageError ? (
+                {imageDisplayUrl && !imageError ? (
                   <>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={resolvedImageUrl}
+                      src={imageDisplayUrl}
                       alt="Bukti Transfer Pelanggan"
                       onError={() => setImageError(true)}
                       className="max-h-[340px] w-auto max-w-full rounded object-contain shadow-xs transition-transform hover:scale-[1.02]"
                     />
                     <div className="mt-2 flex w-full justify-center">
                       <a
-                        href={resolvedImageUrl}
+                        href={resolvedImageUrl ?? imageDisplayUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-micro font-medium text-teal hover:underline"
@@ -217,6 +223,39 @@ export function PaymentProofModal({ payment, open, onClose, onSuccess }: Props) 
                       </a>
                     </div>
                   </>
+                ) : resolvedImageUrl && imageError ? (
+                  <div className="flex flex-col items-center justify-center p-6 text-center text-ink-soft">
+                    <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-danger/10 text-danger shadow-xs">
+                      <IconAlert className="h-6 w-6" />
+                    </div>
+                    <p className="text-meta font-medium text-ink">
+                      Gagal memuat gambar bukti transfer
+                    </p>
+                    <p className="mt-1 max-w-[30ch] text-micro text-ink-soft">
+                      Pratinjau gambar gagal dimuat atau sesi tautan telah kedaluwarsa.
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setImageError(false);
+                          setImageRetryKey((k) => k + 1);
+                        }}
+                      >
+                        Muat Ulang Gambar
+                      </Button>
+                      <a
+                        href={resolvedImageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-micro font-medium text-teal hover:underline"
+                      >
+                        Buka Gambar Asli di Tab Baru &rarr;
+                      </a>
+                    </div>
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center p-6 text-center text-ink-soft">
                     <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-surface text-ink-soft shadow-xs">

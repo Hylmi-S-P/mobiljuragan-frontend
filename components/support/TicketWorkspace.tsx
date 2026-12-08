@@ -482,10 +482,12 @@ export function TicketWorkspace({ initialTickets, initialMessages }: Props) {
           ),
         );
       } else {
-        // Gagal kirim: tarik kembali pesan optimistis supaya tidak menyesatkan.
-        setMessages((current) => current.filter((message) => message.id !== optimisticMessage.id));
-        setDraft(text);
-        setDraftError(result.message ?? "Balasan gagal dikirim.");
+        // Gagal kirim: tarik kembali pesan optimistis hanya jika user masih di tiket yang sama.
+        if (activeIdRef.current === targetTicketId) {
+          setMessages((current) => current.filter((message) => message.id !== optimisticMessage.id));
+          setDraft(text);
+          setDraftError(result.message ?? "Balasan gagal dikirim.");
+        }
         show(result.message ?? "Gagal mengirim balasan.", "error");
       }
     });

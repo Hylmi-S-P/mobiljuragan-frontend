@@ -27,7 +27,7 @@ type Props = {
  */
 export function FaqCategoryModal({ isOpen, onClose }: Props) {
   const queryClient = useQueryClient();
-  const { show } = useToast();
+  const { show, node } = useToast();
 
   const [mengganti, setMengganti] = useState<string | null>(null);
   const [namaBaru, setNamaBaru] = useState("");
@@ -91,7 +91,9 @@ export function FaqCategoryModal({ isOpen, onClose }: Props) {
   const sibuk = gantiNama.isPending || hapusKategori.isPending;
 
   return (
-    <Modal
+    <>
+      {node}
+      <Modal
       open={isOpen}
       onClose={sibuk ? () => {} : onClose}
       title="Kelola Kategori FAQ"
@@ -244,6 +246,7 @@ export function FaqCategoryModal({ isOpen, onClose }: Props) {
         )}
       </div>
     </Modal>
+    </>
   );
 }
 

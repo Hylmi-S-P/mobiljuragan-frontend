@@ -64,9 +64,38 @@ export function formatCurrencyInput(value: string): string {
   return `Rp ${Number(digits).toLocaleString("id-ID")}`;
 }
 
+export function parseSignedAmount(value: number | string | null | undefined): number {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value !== "string") return 0;
+  const trimmed = value.trim();
+  if (!trimmed) return 0;
+
+  // Format angka mentah atau desimal bertanda dari API ("+50000", "-25000.00")
+  if (/^[+-]?\d+(\.\d{1,2})?$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  // Format terformat lokal ("-Rp 50.000", "+50.000,50")
+  const isNegative = trimmed.startsWith("-");
+  const unsigned = trimmed.replace(/^[+-]\s*/, "");
+  const normalized = unsigned
+    .replace(/[^\d.,]/g, "")
+    .replace(/\.(?=\d{3}(\D|$))/g, "")
+    .replace(",", ".");
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return 0;
+  return isNegative ? -parsed : parsed;
+}
+
 export function formatRupiah(value: number | string): string {
-  const num = typeof value === "number" ? value : Number(String(value).replace(/\D/g, "") || 0);
-  return `Rp ${num.toLocaleString("id-ID")}`;
+  const num = parseSignedAmount(value);
+  if (num < 0) {
+    return `-Rp ${Math.round(Math.abs(num)).toLocaleString("id-ID")}`;
+  }
+  return `Rp ${Math.round(num).toLocaleString("id-ID")}`;
 }
 
 /**

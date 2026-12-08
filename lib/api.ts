@@ -923,7 +923,7 @@ export async function apiParseKnowledgeFile(
     throw new ApiError(
       res.status,
       json?.error?.code || "PARSE_FILE_FAILED",
-      json?.message || "Gagal mengekstrak isi dokumen.",
+      json?.error?.message || json?.message || "Gagal mengekstrak isi dokumen.",
     );
   }
   return json.data;

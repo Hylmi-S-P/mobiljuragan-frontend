@@ -302,6 +302,7 @@ type ApiBooking = {
   endDateTime: string;
   rentalType: string;
   pickupLocation: string | null;
+  customerRequest?: string | null;
   numberGuests: number | null;
   tariffStatus: string;
   quotedAmount: string | number | null;
@@ -444,6 +445,7 @@ function mapBooking(b: ApiBooking): Booking {
     driverId: b.driverId,
     serviceType: isDriverService ? "Dengan Supir" : "Lepas Kunci",
     pickupRoute: b.pickupLocation,
+    customerRequest: b.customerRequest ?? null,
     driverName: b.driver?.fullName ?? null,
     driverStatus: b.driver?.readiness ? (DRIVER_READINESS[b.driver.readiness] ?? null) : null,
     whatsappIntent:
@@ -507,8 +509,25 @@ function mapBooking(b: ApiBooking): Booking {
 }
 
 export const getBookings = cache(async (): Promise<Booking[]> => {
-  const data = await apiGet<{ items: ApiBooking[] }>("/admin/bookings?limit=100");
-  return (data?.items ?? []).map(mapBooking);
+  const allItems: ApiBooking[] = [];
+  let page = 1;
+  const maxPages = 20;
+
+  while (page <= maxPages) {
+    const data = await apiGet<{
+      items: ApiBooking[];
+      pagination?: { page: number; limit: number; totalItems: number; totalPages: number };
+    }>(`/admin/bookings?page=${page}&limit=100`);
+
+    const items = data?.items ?? [];
+    allItems.push(...items);
+
+    const totalPages = data?.pagination?.totalPages ?? 1;
+    if (page >= totalPages || items.length === 0) break;
+    page += 1;
+  }
+
+  return allItems.map(mapBooking);
 });
 
 // Booking memakai identifier yang sama untuk detail: kode booking (MJ-...) maupun UUID.
@@ -1055,38 +1074,57 @@ export async function getRefunds(params?: {
   status?: RefundStatus;
   search?: string;
 }): Promise<BookingRefund[]> {
-  const query = new URLSearchParams();
-  if (params?.status) query.append("status", params.status);
-  if (params?.search) query.append("search", params.search);
-  query.append("limit", "100");
+  type ApiRefundRow = {
+    id: string;
+    bookingId?: string;
+    status: RefundStatus;
+    totalDibayar: string | number;
+    potongan: string | number;
+    nominal: string | number;
+    dibatalkanOleh: RefundInitiator;
+    alasan: string | null;
+    danaTerverifikasi: boolean;
+    namaBank: string | null;
+    nomorRekening: string | null;
+    namaPemilik: string | null;
+    buktiMediaId: string | null;
+    buktiUrl?: string | null;
+    dicatatPada: string;
+    diselesaikanPada: string | null;
+    booking: {
+      id?: string;
+      bookingCode: string;
+      customer?: { fullName: string; phoneNumber: string } | null;
+    };
+  };
 
-  const data = await apiGet<{
-    items: Array<{
-      id: string;
-      status: RefundStatus;
-      totalDibayar: string | number;
-      potongan: string | number;
-      nominal: string | number;
-      dibatalkanOleh: RefundInitiator;
-      alasan: string | null;
-      danaTerverifikasi: boolean;
-      namaBank: string | null;
-      nomorRekening: string | null;
-      namaPemilik: string | null;
-      buktiMediaId: string | null;
-      buktiUrl?: string | null;
-      dicatatPada: string;
-      diselesaikanPada: string | null;
-      booking: {
-        bookingCode: string;
-        customer?: { fullName: string; phoneNumber: string } | null;
-      };
-    }>;
-  }>(`/admin/refunds?${query.toString()}`);
+  const allItems: ApiRefundRow[] = [];
+  let page = 1;
+  const maxPages = 20;
 
-  return (data?.items ?? []).map((r) => ({
+  while (page <= maxPages) {
+    const query = new URLSearchParams();
+    if (params?.status) query.append("status", params.status);
+    if (params?.search) query.append("search", params.search);
+    query.append("page", String(page));
+    query.append("limit", "100");
+
+    const data = await apiGet<{
+      items: ApiRefundRow[];
+      meta?: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/admin/refunds?${query.toString()}`);
+
+    const items = data?.items ?? [];
+    allItems.push(...items);
+
+    const totalPages = data?.meta?.totalPages ?? 1;
+    if (page >= totalPages || items.length === 0) break;
+    page += 1;
+  }
+
+  return allItems.map((r) => ({
     id: r.id,
-    bookingId: "",
+    bookingId: r.bookingId ?? r.booking?.id ?? "",
     bookingCode: r.booking.bookingCode,
     customerName: r.booking.customer?.fullName ?? "Pelanggan",
     customerPhone: r.booking.customer?.phoneNumber ?? null,
