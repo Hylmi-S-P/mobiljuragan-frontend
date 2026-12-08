@@ -31,9 +31,9 @@ export function CustomerInfoCard({ booking }: Props) {
   // Deteksi rute luar kota Merauke
   const isLuarKota = useMemo(() => {
     const loc = (booking.pickupRoute ?? "").toLowerCase();
-    const note = (booking.customerContext ?? "").toLowerCase();
-    return LUAR_KOTA_KEYWORDS.some((kw) => loc.includes(kw) || note.includes(kw));
-  }, [booking.pickupRoute, booking.customerContext]);
+    const req = (booking.customerRequest ?? "").toLowerCase();
+    return LUAR_KOTA_KEYWORDS.some((kw) => loc.includes(kw) || req.includes(kw));
+  }, [booking.pickupRoute, booking.customerRequest]);
 
   // Ekstraksi nomor WhatsApp pelanggan jika ada
   const rawContact = booking.customerContext ?? "";
@@ -50,9 +50,12 @@ export function CustomerInfoCard({ booking }: Props) {
     waUrl = `https://wa.me/${normalizedPhone}`;
   }
 
-  const hasGenuineNote = Boolean(
-    booking.customerContext && !hasValidPhone && booking.customerContext.trim().length > 0,
-  );
+  const noteText =
+    booking.customerRequest?.trim() ||
+    (booking.customerContext && !hasValidPhone && booking.customerContext.trim().length > 0
+      ? booking.customerContext.trim()
+      : "");
+  const hasGenuineNote = noteText.length > 0;
 
   return (
     <Panel
@@ -106,7 +109,7 @@ export function CustomerInfoCard({ booking }: Props) {
       {hasGenuineNote ? (
         <div className="mt-3.5 rounded-sm border border-rule bg-canvas p-3">
           <p className="text-micro font-bold uppercase text-ink-soft">Catatan Pelanggan</p>
-          <p className="mt-1 text-meta text-ink leading-relaxed">{booking.customerContext}</p>
+          <p className="mt-1 text-meta text-ink leading-relaxed">{noteText}</p>
         </div>
       ) : null}
     </Panel>

@@ -2,6 +2,7 @@
 
 import { useToast } from "@/components/ui/useToast";
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Panel } from "@/components/ui/PageLayout";
 import { StatusChip, type ChipTone } from "@/components/ui/StatusChip";
 import { IconClose } from "@/components/ui/icons";
@@ -133,7 +134,14 @@ const TARGET_LABEL: Record<DocumentTargetKey, string> = {
 };
 
 export function LepasKunciDocumentReviewCard({ booking, onDocumentUpdated }: Props) {
+  const router = useRouter();
   const [document, setDocument] = useState<BookingDocument | null>(booking.document ?? null);
+  const nextDocKey = `${booking.document?.id ?? ""}|${booking.document?.status ?? ""}|${booking.document?.updatedAt ?? ""}|${booking.document?.rejectionReason ?? ""}`;
+  const [prevDocKey, setPrevDocKey] = useState(nextDocKey);
+  if (prevDocKey !== nextDocKey) {
+    setPrevDocKey(nextDocKey);
+    setDocument(booking.document ?? null);
+  }
   const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
   const [previewModalTitle, setPreviewModalTitle] = useState<string>("");
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -219,6 +227,7 @@ export function LepasKunciDocumentReviewCard({ booking, onDocumentUpdated }: Pro
     .join(", ");
 
   function handleVerify(action: "APPROVE" | "REJECT", reason?: string, targets?: string[]) {
+    if (isPending) return;
     startTransition(async () => {
       dismiss();
       const res = await verifyBookingDocumentsAction(booking.id, action, reason, targets);
@@ -226,6 +235,7 @@ export function LepasKunciDocumentReviewCard({ booking, onDocumentUpdated }: Pro
       if (res.success && res.data) {
         setDocument(res.data);
         onDocumentUpdated?.(res.data);
+        router.refresh();
         show(res.message || "Status dokumen berhasil diperbarui.");
         if (action === "REJECT") {
           resetRejectForm();

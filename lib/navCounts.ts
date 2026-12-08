@@ -47,9 +47,10 @@ async function getNavCountsLegacy(): Promise<{ counts: NavCounts; details: NavDe
   const permintaanBaru = bookings.filter((booking) => booking.rawStatus === "CREATED").length;
   const tindakLanjutPesanan = bookings.filter(
     (booking) =>
-      (booking.status === "perlu_konfirmasi_tarif" && booking.rawStatus !== "CREATED") ||
-      booking.status === "perlu_alokasi_sopir" ||
-      booking.status === "siap_serah_terima",
+      booking.payment?.status !== "PENDING_VERIFICATION" &&
+      ((booking.status === "perlu_konfirmasi_tarif" && booking.rawStatus !== "CREATED") ||
+        booking.status === "perlu_alokasi_sopir" ||
+        booking.status === "siap_serah_terima"),
   ).length;
   /* Dua jenis tiket yang sama-sama menunggu admin:
      - "baru": belum pernah disentuh sama sekali.
@@ -60,7 +61,7 @@ async function getNavCountsLegacy(): Promise<{ counts: NavCounts; details: NavDe
     (ticket) => ticket.status === "menunggu_pelanggan",
   ).length;
   const totalTiket = tiketBaru + tiketDibalas;
-  const pendingBayar = payments?.items?.length ?? 0;
+  const pendingBayar = payments?.pagination?.total ?? payments?.items?.length ?? 0;
   const unitPemeriksaan = vehicles.filter((vehicle) => vehicle.status === "pemeriksaan").length;
 
   const hasil: NavCounts = {};

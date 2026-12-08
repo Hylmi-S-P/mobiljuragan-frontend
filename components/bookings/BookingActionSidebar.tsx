@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { StatusChip } from "@/components/ui/StatusChip";
-import { formatDateRange, formatRupiah } from "@/lib/format";
+import { formatDateRange, formatRupiah, parseSignedAmount } from "@/lib/format";
 import { BOOKING_STATUS } from "@/lib/labels";
 import type { Booking, BookingDocument, BookingStatus, CanonicalBookingStatus } from "@/lib/types";
 
@@ -16,6 +16,7 @@ type Props = {
   /* Tarif jasa supir global, dipakai untuk menampilkan rincian perkiraan.
      Angka final tetap dihitung server saat konfirmasi. */
   driverDailyRate: number;
+  tariffLoadState?: "loading" | "error" | "ready";
   totalCleanBill: number;
   hasAssignedDriver: boolean;
   isDriverService: boolean;
@@ -42,6 +43,7 @@ export function BookingActionSidebar({
   status,
   rawStatus,
   driverDailyRate,
+  tariffLoadState = "ready",
   totalCleanBill,
   hasAssignedDriver,
   isDriverService,
@@ -80,12 +82,7 @@ export function BookingActionSidebar({
      berjumlah sama dengan total di bawahnya. */
   const penyesuaianManual = (booking.lineItems ?? [])
     .filter((item) => item.kind === "penyesuaian")
-    .reduce((jumlah, item) => {
-      const mentah = item.amount ?? "";
-      const negatif = mentah.startsWith("-");
-      const angka = Number(mentah.replace(/[^\d]/g, "")) || 0;
-      return jumlah + (negatif ? -angka : angka);
-    }, 0);
+    .reduce((jumlah, item) => jumlah + parseSignedAmount(item.amount), 0);
 
   // Validasi tombol setujui
   const isDriverBlocked = isDriverService && !hasAssignedDriver;
@@ -140,7 +137,11 @@ export function BookingActionSidebar({
                 <dd className="tabular-nums font-semibold text-ink">
                   {driverDailyRate > 0
                     ? formatRupiah(driverDailyRate * (booking.dayCount || 1))
-                    : "Tarif supir belum dimuat"}
+                    : tariffLoadState === "loading"
+                      ? "Memuat tarif supir..."
+                      : tariffLoadState === "error"
+                        ? "Gagal memuat (dihitung server)"
+                        : formatRupiah(0)}
                 </dd>
               </div>
             ) : null}

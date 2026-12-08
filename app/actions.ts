@@ -512,6 +512,7 @@ export async function updateBookingStatusAction(
     revalidatePath("/bookings");
     revalidatePath(`/bookings/${bookingId}`);
     revalidatePath("/refunds");
+    revalidatePath("/finance");
     revalidatePath("/");
     revalidatePath("/fleet/calendar");
     return {
@@ -1901,6 +1902,7 @@ export async function updateRefundAction(
     await apiUpdateRefund(id, payload);
     revalidatePath("/refunds");
     revalidatePath("/bookings");
+    revalidatePath("/finance");
     revalidatePath("/");
     return {
       success: true,

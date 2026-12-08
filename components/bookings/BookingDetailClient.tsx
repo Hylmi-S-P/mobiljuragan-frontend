@@ -14,6 +14,7 @@ import { Modal } from "@/components/ui/Modal";
 import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
 import { useToast } from "@/components/ui/useToast";
 import { apiClient } from "@/lib/axios";
+import { parseSignedAmount } from "@/lib/format";
 import { BookingTimelineBar } from "./BookingTimelineBar";
 import { CustomerInfoCard } from "./CustomerInfoCard";
 import { VehicleUnitCard } from "./VehicleUnitCard";
@@ -82,7 +83,11 @@ export function BookingDetailClient({
    * Angka final tetap dihitung server saat konfirmasi; nilai di sini hanya
    * perkiraan yang ditampilkan sebelum admin menekan tombol konfirmasi.
    */
-  const { data: tarifGlobal } = useQuery({
+  const {
+    data: tarifGlobal,
+    isLoading: isTariffLoading,
+    isError: isTariffError,
+  } = useQuery({
     queryKey: ["tariffSettings"],
     queryFn: async (): Promise<{ driverDailyRate: number }> => {
       const res = await apiClient.get("/admin/fleet/tariff-settings");
@@ -92,6 +97,11 @@ export function BookingDetailClient({
   });
 
   const driverDailyRate = tarifGlobal?.driverDailyRate ?? 0;
+  const tariffLoadState: "loading" | "error" | "ready" = isTariffLoading
+    ? "loading"
+    : isTariffError
+      ? "error"
+      : "ready";
 
   /**
    * Tarif pesanan.
@@ -119,16 +129,29 @@ export function BookingDetailClient({
   const [document, setDocument] = useState<BookingDocument | null>(
     booking.document ?? null,
   );
-  const initialDriverName = useMemo(() => {
+  const derivedDriverName = useMemo(() => {
     if (booking.driverName) return booking.driverName;
     if (booking.driverId) {
-      const match = availableDrivers.find((d) => d.id === booking.driverId);
+      const match = availableDrivers.find(
+        (d) => d.uuid === booking.driverId || d.id === booking.driverId,
+      );
       if (match) return match.label;
     }
     return null;
   }, [booking.driverName, booking.driverId, availableDrivers]);
 
-  const [assignedDriverName, setAssignedDriverName] = useState<string | null>(initialDriverName);
+  const [assignedDriverName, setAssignedDriverName] = useState<string | null>(derivedDriverName);
+
+  const nextBookingSyncKey = `${booking.status}|${booking.rawStatus ?? "CREATED"}|${booking.driverId ?? ""}|${derivedDriverName ?? ""}|${booking.document?.status ?? ""}|${booking.document?.updatedAt ?? ""}|${booking.document?.rejectionReason ?? ""}`;
+  const [prevBookingSyncKey, setPrevBookingSyncKey] = useState(nextBookingSyncKey);
+  if (prevBookingSyncKey !== nextBookingSyncKey) {
+    setPrevBookingSyncKey(nextBookingSyncKey);
+    setStatus(booking.status);
+    setRawStatus(booking.rawStatus ?? "CREATED");
+    setSelectedDriverId(booking.driverId ?? "");
+    setAssignedDriverName(derivedDriverName);
+    setDocument(booking.document ?? null);
+  }
   const [surchargeOpen, setSurchargeOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -142,6 +165,7 @@ export function BookingDetailClient({
   const { show, node } = useToast();
 
   const [isPending, startTransition] = useTransition();
+  const isBusy = isPending || isDeletingSurcharge;
 
   /* Panel verifikasi pembayaran dibuka dari sidebar, tanpa pindah halaman.
      Sebelumnya admin harus kembali ke tab "Verifikasi Pembayaran", mencari
@@ -193,7 +217,7 @@ export function BookingDetailClient({
   // Deteksi otomatis apakah rute pesanan adalah Luar Kota Merauke
   const isLuarKotaBooking = useMemo(() => {
     const loc = (booking.pickupRoute ?? "").toLowerCase();
-    const note = (booking.customerContext ?? "").toLowerCase();
+    const note = (booking.customerRequest ?? "").toLowerCase();
     const luarKotaKeywords = [
       "sota",
       "kurik",
@@ -209,7 +233,7 @@ export function BookingDetailClient({
       "boven digoel",
     ];
     return luarKotaKeywords.some((kw) => loc.includes(kw) || note.includes(kw));
-  }, [booking.pickupRoute, booking.customerContext]);
+  }, [booking.pickupRoute, booking.customerRequest]);
 
   // Kalkulasi total tagihan bersih (quotedAmount + manual surcharges)
   const totalCleanBill = useMemo(() => {
@@ -225,14 +249,7 @@ export function BookingDetailClient({
       /* Hanya penyesuaian manual yang mengubah total; baris sewa sudah terwakili
          oleh `quotedAmount` di atas. Ditentukan dari `kind`, bukan awalan id. */
       if (item.kind === "penyesuaian" && item.amount) {
-        const raw = item.amount;
-        const isNegative = raw.startsWith("-");
-        const val = Number(raw.replace(/[^\d]/g, "")) || 0;
-        if (isNegative) {
-          sum -= val;
-        } else {
-          sum += val;
-        }
+        sum += parseSignedAmount(item.amount);
       }
     }
     return Math.max(0, sum);
@@ -253,6 +270,7 @@ export function BookingDetailClient({
   }
 
   function handleRemoveSurcharge(itemId: string) {
+    if (isBusy) return;
     const found = items.find((item) => item.id === itemId);
     setSurchargeToDelete(
       found ?? {
@@ -265,7 +283,7 @@ export function BookingDetailClient({
   }
 
   async function confirmRemoveSurcharge() {
-    if (!surchargeToDelete) return;
+    if (!surchargeToDelete || isBusy) return;
     setIsDeletingSurcharge(true);
     try {
       const res = await cancelBookingLineItemAction(booking.id, surchargeToDelete.id);
@@ -283,23 +301,31 @@ export function BookingDetailClient({
 
   // Penugasan supir otomatis saat dropdown diubah
   function handleAutoAssignDriver(driverId: string) {
-    if (!driverId) return;
+    if (!driverId || isBusy) return;
 
-    setSelectedDriverId(driverId);
+    const prevDriverId = selectedDriverId;
+    const prevDriverName = assignedDriverName;
+    const chosen = availableDrivers.find((d) => d.uuid === driverId || d.id === driverId);
+    setSelectedDriverId(chosen?.uuid ?? driverId);
+
     startTransition(async () => {
       const result = await assignDriverAction(booking.id, driverId);
       if (result.success) {
-        const chosen = availableDrivers.find((d) => d.id === driverId);
         setAssignedDriverName(chosen ? chosen.label : "Supir Ditugaskan");
+        router.refresh();
         show(result.message ?? `Supir resmi ${chosen?.label ?? ""} berhasil ditugaskan.`);
       } else {
+        setSelectedDriverId(prevDriverId);
+        setAssignedDriverName(prevDriverName);
         show(result.message ?? "Gagal menugaskan supir resmi.", "error");
       }
     });
   }
 
   const hasAssignedDriver = Boolean(
-    assignedDriverName || (selectedDriverId && availableDrivers.some((d) => d.id === selectedDriverId)),
+    assignedDriverName ||
+      (selectedDriverId &&
+        availableDrivers.some((d) => d.uuid === selectedDriverId || d.id === selectedDriverId)),
   );
 
   /**
@@ -311,6 +337,7 @@ export function BookingDetailClient({
    * tidak pernah dilewati oleh antarmuka.
    */
   function handleAcceptRequest() {
+    if (isBusy) return;
     startTransition(async () => {
       const result = await updateBookingStatusAction(
         booking.id,
@@ -321,6 +348,7 @@ export function BookingDetailClient({
       if (result.success) {
         setRawStatus("PENDING_CONFIRMATION");
         setStatus("perlu_konfirmasi_tarif");
+        router.refresh();
         show(result.message ?? "Permintaan diterima. Lanjutkan ke penetapan tarif.");
       } else {
         show(result.message ?? "Gagal menerima permintaan.", "error");
@@ -330,6 +358,7 @@ export function BookingDetailClient({
 
   // Konfirmasi tarif dan persetujuan pesanan
   function handleConfirmBooking() {
+    if (isBusy) return;
     if (isDriverService && !hasAssignedDriver) {
       show("Wajib memilih dan menugaskan supir resmi terlebih dahulu sebelum mengonfirmasi pesanan.", "error");
       return;
@@ -350,6 +379,7 @@ export function BookingDetailClient({
       if (result.success) {
         setRawStatus("CONFIRMED");
         setStatus("tarif_terkonfirmasi");
+        router.refresh();
         show(result.message ?? "Tarif sewa resmi berhasil dikonfirmasi.");
       } else {
         show(result.message ?? "Gagal mengonfirmasi pesanan.", "error");
@@ -359,6 +389,7 @@ export function BookingDetailClient({
 
   // Penolakan pesanan sewa
   function handleRejectBooking() {
+    if (isBusy) return;
     if (!rejectReason.trim()) {
       show("Tuliskan alasan penolakan rasional terlebih dahulu.", "error");
       return;
@@ -375,6 +406,7 @@ export function BookingDetailClient({
         setRawStatus("REJECTED");
         setStatus("ditolak");
         setShowRejectModal(false);
+        router.refresh();
         show(result.message ?? "Permintaan sewa berhasil ditolak.");
       } else {
         show(result.message ?? "Gagal menolak pesanan.", "error");
@@ -384,6 +416,7 @@ export function BookingDetailClient({
 
   // Pembatalan pesanan yang sudah dikonfirmasi (tahap bayar / serah terima)
   function handleCancelBooking() {
+    if (isBusy) return;
     if (!cancelReason.trim()) {
       show("Tuliskan alasan pembatalan terlebih dahulu.", "error");
       return;
@@ -400,6 +433,7 @@ export function BookingDetailClient({
         setRawStatus("CANCELLED");
         setStatus("ditolak");
         setShowCancelModal(false);
+        router.refresh();
         show(result.message ?? "Pesanan dibatalkan.");
       } else {
         show(result.message ?? "Gagal membatalkan pesanan.", "error");
@@ -409,6 +443,7 @@ export function BookingDetailClient({
 
   // Transisi siklus hidup pesanan lanjutan (CONFIRMED -> IN_PROGRESS -> COMPLETED)
   function handleTransitionStatus(nextStatus: CanonicalBookingStatus, note?: string) {
+    if (isBusy) return;
     startTransition(async () => {
       const result = await updateBookingStatusAction(
         booking.id,
@@ -418,6 +453,18 @@ export function BookingDetailClient({
 
       if (result.success) {
         setRawStatus(nextStatus);
+        const paymentPaid = (dataPembayaran?.status ?? booking.payment?.status) === "PAID";
+        const nextUiStatus: Record<CanonicalBookingStatus, BookingStatus> = {
+          CREATED: "perlu_konfirmasi_tarif",
+          PENDING_CONFIRMATION: "perlu_konfirmasi_tarif",
+          CONFIRMED: paymentPaid ? "siap_serah_terima" : "tarif_terkonfirmasi",
+          IN_PROGRESS: "sewa_berjalan",
+          COMPLETED: "selesai",
+          REJECTED: "ditolak",
+          CANCELLED: "ditolak",
+        };
+        setStatus(nextUiStatus[nextStatus]);
+        router.refresh();
         show(result.message ?? `Status berhasil diperbarui ke ${nextStatus}.`);
       } else {
         show(result.message ?? "Gagal memperbarui status sewa.", "error");
@@ -500,7 +547,7 @@ export function BookingDetailClient({
               selectedDriverId={selectedDriverId}
               assignedDriverName={assignedDriverName}
               onAssignDriver={handleAutoAssignDriver}
-              isPending={isPending}
+              isPending={isBusy}
               isLuarKota={isLuarKotaBooking}
               disabled={rawStatus !== "CREATED" && rawStatus !== "PENDING_CONFIRMATION"}
             />
@@ -518,13 +565,14 @@ export function BookingDetailClient({
             dayCount={booking.dayCount}
             isDriverService={isDriverService}
             driverDailyRate={driverDailyRate}
+            tariffLoadState={tariffLoadState}
             tarifTerkonfirmasi={
               booking.quotedAmount !== null &&
               booking.quotedAmount !== undefined &&
               Number(booking.quotedAmount) > 0
             }
             totalCleanBill={totalCleanBill}
-            canDecide={canDecide}
+            canDecide={canDecide && !isBusy}
             onOpenSurcharge={() => setSurchargeOpen(true)}
             onRemoveSurcharge={handleRemoveSurcharge}
           />
@@ -556,10 +604,11 @@ export function BookingDetailClient({
             status={status}
             rawStatus={rawStatus}
             driverDailyRate={driverDailyRate}
+            tariffLoadState={tariffLoadState}
             totalCleanBill={totalCleanBill}
             hasAssignedDriver={hasAssignedDriver}
             isDriverService={isDriverService}
-            isPending={isPending}
+            isPending={isBusy}
             onAcceptRequest={handleAcceptRequest}
             onConfirmBooking={handleConfirmBooking}
             onOpenRejectModal={() => setShowRejectModal(true)}
@@ -614,7 +663,7 @@ export function BookingDetailClient({
               <Button
                 variant="outline"
                 size="md"
-                disabled={isPending}
+                disabled={isBusy}
                 onClick={() => setShowRejectModal(false)}
               >
                 Batal
@@ -622,10 +671,10 @@ export function BookingDetailClient({
               <Button
                 variant="danger"
                 size="md"
-                disabled={isPending || !rejectReason.trim()}
+                disabled={isBusy || !rejectReason.trim()}
                 onClick={handleRejectBooking}
               >
-                {isPending ? "Menolak..." : "Ya, Tolak Permintaan"}
+                {isBusy ? "Menolak..." : "Ya, Tolak Permintaan"}
               </Button>
             </div>
           </div>
@@ -672,7 +721,7 @@ export function BookingDetailClient({
               <Button
                 variant="outline"
                 size="md"
-                disabled={isPending}
+                disabled={isBusy}
                 onClick={() => setShowCancelModal(false)}
               >
                 Kembali
@@ -680,10 +729,10 @@ export function BookingDetailClient({
               <Button
                 variant="danger"
                 size="md"
-                disabled={isPending || !cancelReason.trim()}
+                disabled={isBusy || !cancelReason.trim()}
                 onClick={handleCancelBooking}
               >
-                {isPending ? "Membatalkan..." : "Ya, Batalkan Pesanan"}
+                {isBusy ? "Membatalkan..." : "Ya, Batalkan Pesanan"}
               </Button>
             </div>
           </div>

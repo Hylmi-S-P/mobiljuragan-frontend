@@ -18,7 +18,7 @@ import type { BookingRefund, RefundStatus } from "@/lib/types";
  * Daftar ini adalah pekerjaan kantor, bukan laporan: setiap baris berarti ada
  * pelanggan yang sudah membayar lalu pesanannya batal/ditolak, dan uangnya harus
  * ditransfer balik. Angkanya dihitung server saat pembatalan, jadi tidak ada
- * kolom yang boleh diisi staf untuk membuat nominal baru â€” staf hanya mencatat
+ * kolom yang boleh diisi staf untuk membuat nominal baru — staf hanya mencatat
  * rekening tujuan dan bukti transfer.
  */
 
@@ -64,11 +64,14 @@ type Ranah = {
 
 export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
   const router = useRouter();
-  const { show } = useToast();
+  const { show, node } = useToast();
   const [aktif, setAktif] = useState<"SEMUA" | RefundStatus>(statusAwal ?? "SEMUA");
   const [terbuka, setTerbuka] = useState<string | null>(null);
   const [sedangSimpan, setSedangSimpan] = useState<string | null>(null);
   const [berkasBukti, setBerkasBukti] = useState<File | null>(null);
+  const [uploadedProof, setUploadedProof] = useState<{ fileName: string; mediaId: string } | null>(
+    null,
+  );
   const [konfirmasiRefund, setKonfirmasiRefund] = useState<BookingRefund | null>(null);
   const [ranah, setRanah] = useState<Ranah>({
     namaBank: "",
@@ -86,6 +89,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
   function bukaForm(refund: BookingRefund) {
     setTerbuka(refund.id);
     setBerkasBukti(null);
+    setUploadedProof(null);
     setRanah({
       namaBank: refund.namaBank ?? "",
       nomorRekening: refund.nomorRekening ?? "",
@@ -96,36 +100,45 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
   }
 
   async function kirim(refund: BookingRefund, status?: RefundStatus): Promise<boolean> {
+    if (sedangSimpan || refund.status === "SELESAI") return false;
     setSedangSimpan(refund.id);
     try {
       let buktiMediaId: string | undefined;
       if (berkasBukti) {
-        const formData = new FormData();
-        formData.append("file", berkasBukti, berkasBukti.name);
-        formData.append("kategori", "PAYMENT_PROOF");
+        if (uploadedProof && uploadedProof.fileName === berkasBukti.name) {
+          buktiMediaId = uploadedProof.mediaId;
+        } else {
+          const formData = new FormData();
+          formData.append("file", berkasBukti, berkasBukti.name);
+          formData.append("kategori", "PAYMENT_PROOF");
 
-        let unggah: { success?: boolean; message?: string; mediaId?: string } = {
-          success: false,
-        };
-        try {
-          const uploadRes = await fetch("/api/uploads/refund-proof", {
-            method: "POST",
-            body: formData,
-          });
-          unggah = (await uploadRes.json().catch(() => ({ success: false }))) as {
-            success?: boolean;
-            message?: string;
-            mediaId?: string;
+          let unggah: { success?: boolean; message?: string; mediaId?: string } = {
+            success: false,
           };
-        } catch {
-          unggah = { success: false, message: "Gagal menghubungi server saat mengunggah bukti transfer." };
-        }
+          try {
+            const uploadRes = await fetch("/api/uploads/refund-proof", {
+              method: "POST",
+              body: formData,
+            });
+            unggah = (await uploadRes.json().catch(() => ({ success: false }))) as {
+              success?: boolean;
+              message?: string;
+              mediaId?: string;
+            };
+          } catch {
+            unggah = {
+              success: false,
+              message: "Gagal menghubungi server saat mengunggah bukti transfer.",
+            };
+          }
 
-        if (!unggah.success || !unggah.mediaId) {
-          show(unggah.message ?? "Gagal mengunggah bukti transfer.", "error");
-          return false;
+          if (!unggah.success || !unggah.mediaId) {
+            show(unggah.message ?? "Gagal mengunggah bukti transfer.", "error");
+            return false;
+          }
+          buktiMediaId = unggah.mediaId;
+          setUploadedProof({ fileName: berkasBukti.name, mediaId: unggah.mediaId });
         }
-        buktiMediaId = unggah.mediaId;
       }
 
       const nominalAngka = parseRupiahDots(ranah.nominal);
@@ -143,6 +156,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
         show(hasil.message ?? "Tersimpan.", "success");
         setTerbuka(null);
         setBerkasBukti(null);
+        setUploadedProof(null);
         router.refresh();
         return true;
       }
@@ -171,6 +185,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
 
   return (
     <div className="space-y-4">
+      {node}
       <Panel>
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1 rounded-sm border border-rule bg-canvas p-1">
@@ -267,7 +282,61 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
                   )}
 
                   {terbuka === refund.id ? (
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    refund.status === "SELESAI" ? (
+                      <div className="space-y-3 rounded-sm border border-rule bg-canvas p-3 text-meta">
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <p className="text-micro font-semibold uppercase text-ink-soft">
+                              Rekening Tujuan
+                            </p>
+                            <p className="mt-0.5 text-ink">
+                              {refund.namaBank || "-"} · {refund.nomorRekening || "-"} (a.n.{" "}
+                              {refund.namaPemilik || "-"})
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-micro font-semibold uppercase text-ink-soft">
+                              Nominal Ditransfer
+                            </p>
+                            <p className="mt-0.5 font-semibold tabular-nums text-ink">
+                              {formatRupiah(refund.nominal)}
+                            </p>
+                          </div>
+                        </div>
+                        <div>
+                          <p className="text-micro font-semibold uppercase text-ink-soft">
+                            Catatan Penyelesaian
+                          </p>
+                          <p className="mt-0.5 text-ink">
+                            {refund.alasan || "Tidak ada catatan tambahan."}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule/60 pt-2">
+                          {refund.buktiUrl ? (
+                            <a
+                              href={tautanMedia(refund.buktiUrl) ?? "#"}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-meta font-semibold text-teal hover:underline"
+                            >
+                              Lihat bukti transfer
+                            </a>
+                          ) : (
+                            <span className="text-micro text-ink-soft">
+                              Tanpa lampiran bukti gambar
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setTerbuka(null)}
+                            className="rounded-sm border border-rule bg-surface px-3 py-1.5 text-meta font-medium text-ink hover:bg-canvas"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-2">
                       <label className="text-meta text-ink-soft">
                         Nama bank
                         <input
@@ -351,7 +420,10 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
                           <input
                             type="file"
                             accept="image/*"
-                            onChange={(e) => setBerkasBukti(e.target.files?.[0] ?? null)}
+                            onChange={(e) => {
+                              setBerkasBukti(e.target.files?.[0] ?? null);
+                              setUploadedProof(null);
+                            }}
                             className="mt-1 block w-full rounded-sm border border-rule bg-canvas px-3 py-2 text-meta text-ink file:mr-3 file:rounded-xs file:border-0 file:bg-ink/10 file:px-2.5 file:py-1 file:text-meta file:font-medium file:text-ink"
                           />
                         </label>
@@ -369,9 +441,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
                         <button
                           type="button"
                           disabled={
-                            sedangSimpan === refund.id ||
-                            refund.status === "SELESAI" ||
-                            !refund.danaTerverifikasi
+                            sedangSimpan === refund.id || !refund.danaTerverifikasi
                           }
                           onClick={() => setKonfirmasiRefund(refund)}
                           className="rounded-sm bg-ink px-3 py-1.5 text-meta font-semibold text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
@@ -387,6 +457,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
                         </button>
                       </div>
                     </div>
+                    )
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1">
@@ -433,7 +504,7 @@ export function RefundQueue({ initialRefunds, statusAwal, galat }: Props) {
                           onClick={() => bukaForm(refund)}
                           className="rounded-sm border border-rule bg-surface px-3 py-1.5 text-meta font-medium text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {refund.status === "SELESAI" ? "Lihat / ubah catatan" : "Proses pengembalian"}
+                          {refund.status === "SELESAI" ? "Lihat catatan" : "Proses pengembalian"}
                         </button>
                       </div>
                     </div>

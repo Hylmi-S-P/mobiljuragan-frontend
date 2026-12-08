@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/PageLayout";
-import { formatRupiah } from "@/lib/format";
+import { formatRupiah, parseSignedAmount } from "@/lib/format";
 import type { LineItem } from "@/lib/types";
 
 type Props = {
@@ -13,6 +13,7 @@ type Props = {
   dayCount: number;
   isDriverService: boolean;
   driverDailyRate: number;
+  tariffLoadState?: "loading" | "error" | "ready";
   /* True hanya bila server sudah menyimpan tarif resmi. Angka perkiraan katalog
      tidak boleh dipakai sebagai penanda bahwa tarif sudah ditetapkan. */
   tarifTerkonfirmasi: boolean;
@@ -36,6 +37,7 @@ export function BillingLineItemsCard({
   dayCount,
   isDriverService,
   driverDailyRate,
+  tariffLoadState = "ready",
   tarifTerkonfirmasi,
   totalCleanBill,
   canDecide,
@@ -104,16 +106,22 @@ export function BillingLineItemsCard({
                     : "—"}
                 </td>
                 <td className="py-3 pl-4 text-right tabular-nums font-semibold text-ink">
-                  {driverDailyRate > 0 ? formatRupiah(jasaSupir) : "Tarif supir belum dimuat"}
+                  {driverDailyRate > 0
+                    ? formatRupiah(jasaSupir)
+                    : tariffLoadState === "loading"
+                      ? "Memuat tarif supir..."
+                      : tariffLoadState === "error"
+                        ? "Gagal memuat (dihitung server)"
+                        : formatRupiah(0)}
                 </td>
               </tr>
             ) : null}
 
             {/* Baris manual: satu-satunya yang boleh ditambah dan dihapus staf. */}
             {manualItems.map((item) => {
-              const raw = item.amount ?? "";
-              const isNegative = raw.startsWith("-");
-              const numeric = Number(raw.replace(/[^\d]/g, "")) || 0;
+              const signed = parseSignedAmount(item.amount);
+              const isNegative = signed < 0;
+              const numeric = Math.abs(signed);
 
               return (
                 <tr key={item.id} className="hover:bg-canvas/50 transition-colors">

@@ -121,7 +121,9 @@ export function BookingsUnifiedHub({
     router.push(`/bookings?tab=${tab}`, { scroll: false });
   }
 
-  /* Sinkronkan badge pembayaran dengan TanStack Query agar otomatis terbarui saat verifikasi selesai */
+  /* Sinkronkan badge pembayaran dengan TanStack Query agar otomatis terbarui saat verifikasi selesai.
+     Tidak memakai `initialData: initialPayments` di key `"menunggu"` karena `initialPayments`
+     berisi seluruh status pembayaran dan akan mencemari cache tab Menunggu Verifikasi. */
   const { data: paymentsData } = useQuery<AdminPaymentsResponse>({
     queryKey: ["adminPayments", "menunggu", ""],
     queryFn: async (): Promise<AdminPaymentsResponse> => {
@@ -130,13 +132,18 @@ export function BookingsUnifiedHub({
       });
       return (res.data?.data || res.data) as AdminPaymentsResponse;
     },
-    initialData: initialPayments,
     staleTime: 30 * 1000,
   });
 
   const paymentPendingCount = useMemo(() => {
-    const list = paymentsData?.items ?? initialPayments?.items ?? [];
-    return list.filter((p) => p.status === "PENDING_VERIFICATION").length;
+    if (paymentsData) {
+      return (
+        paymentsData.pagination?.total ??
+        paymentsData.items.filter((p) => p.status === "PENDING_VERIFICATION").length
+      );
+    }
+    const fallbackList = initialPayments?.items ?? [];
+    return fallbackList.filter((p) => p.status === "PENDING_VERIFICATION").length;
   }, [paymentsData, initialPayments]);
 
   /* Satu perhitungan untuk angka tab dan isi grid, supaya badge tidak pernah

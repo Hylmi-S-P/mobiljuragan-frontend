@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useToast } from "@/components/ui/useToast";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Panel } from "@/components/ui/PageLayout";
@@ -40,6 +41,7 @@ type Props = {
 type TabFilter = "semua" | "menunggu" | "dibayar" | "ditolak";
 
 export function PaymentVerificationHub({ initialResponse, isActive = true }: Props) {
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const contextAdmin = useAdminProfile();
@@ -72,26 +74,105 @@ export function PaymentVerificationHub({ initialResponse, isActive = true }: Pro
 
   const { show, node } = useToast();
 
+  const trimmedSearch = debouncedSearch.trim();
+  const isDefaultAllQuery = activeTab === "semua" && trimmedSearch.length === 0;
+
   // TanStack Query for dynamic caching & syncing with backend
-  const { data: response = initialResponse, isFetching } = useQuery<AdminPaymentsResponse>({
+  const { data: response, isFetching } = useQuery<AdminPaymentsResponse>({
     queryKey: ["adminPayments", activeTab, debouncedSearch],
     queryFn: async (): Promise<AdminPaymentsResponse> => {
-      const params: Record<string, string> = { limit: "100" };
+      const baseParams: Record<string, string> = { limit: "100" };
+      if (trimmedSearch) {
+        baseParams.search = trimmedSearch;
+      }
+
+      // Backend Zod schema hanya menerima satu PaymentStatus; tab Ditolak mencakup FAILED + REFUNDED.
+      if (activeTab === "ditolak") {
+        const [failedRes, refundedRes] = await Promise.all([
+          apiClient.get("/admin/payments", {
+            params: { ...baseParams, status: "FAILED" },
+          }),
+          apiClient.get("/admin/payments", {
+            params: { ...baseParams, status: "REFUNDED" },
+          }),
+        ]);
+        const failedData = (failedRes.data?.data || failedRes.data) as AdminPaymentsResponse;
+        const refundedData = (refundedRes.data?.data || refundedRes.data) as AdminPaymentsResponse;
+        const seen = new Set<string>();
+        const merged: AdminPaymentItem[] = [];
+        for (const item of [...(failedData.items ?? []), ...(refundedData.items ?? [])]) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+        }
+        merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        const total =
+          (failedData.pagination?.total ?? failedData.items?.length ?? 0) +
+          (refundedData.pagination?.total ?? refundedData.items?.length ?? 0);
+        return {
+          items: merged,
+          pagination: {
+            page: 1,
+            limit: 100,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / 100)),
+          },
+        };
+      }
+
+      const params: Record<string, string> = { ...baseParams };
       if (activeTab === "menunggu") {
         params.status = "PENDING_VERIFICATION";
       } else if (activeTab === "dibayar") {
         params.status = "PAID";
-      } else if (activeTab === "ditolak") {
-        params.status = "FAILED";
-      }
-      if (debouncedSearch.trim()) {
-        params.search = debouncedSearch.trim();
       }
 
       const res = await apiClient.get("/admin/payments", { params });
       return (res.data?.data || res.data) as AdminPaymentsResponse;
     },
-    initialData: initialResponse,
+    initialData: isDefaultAllQuery ? initialResponse : undefined,
+    placeholderData:
+      !trimmedSearch && initialResponse
+        ? {
+            items: initialResponse.items.filter((item) => {
+              if (activeTab === "menunggu") return item.status === "PENDING_VERIFICATION";
+              if (activeTab === "dibayar") return item.status === "PAID";
+              if (activeTab === "ditolak")
+                return item.status === "FAILED" || item.status === "REFUNDED";
+              return true;
+            }),
+            pagination: initialResponse.pagination,
+          }
+        : undefined,
+    staleTime: 15_000,
+    refetchInterval: isActive ? 20_000 : false,
+    refetchIntervalInBackground: false,
+  });
+
+  // Ringkasan jumlah global per tab dari server agar tidak turun jadi 0 saat berpindah tab.
+  const { data: globalCounts } = useQuery({
+    queryKey: ["adminPaymentCounts"],
+    queryFn: async () => {
+      const [allRes, pendingRes, paidRes, failedRes, refundedRes] = await Promise.all([
+        apiClient.get("/admin/payments", { params: { limit: "1" } }),
+        apiClient.get("/admin/payments", {
+          params: { status: "PENDING_VERIFICATION", limit: "1" },
+        }),
+        apiClient.get("/admin/payments", { params: { status: "PAID", limit: "1" } }),
+        apiClient.get("/admin/payments", { params: { status: "FAILED", limit: "1" } }),
+        apiClient.get("/admin/payments", { params: { status: "REFUNDED", limit: "1" } }),
+      ]);
+      const totalOf = (res: { data?: { data?: AdminPaymentsResponse } & AdminPaymentsResponse }) => {
+        const payload = (res.data?.data || res.data) as AdminPaymentsResponse;
+        return payload?.pagination?.total ?? payload?.items?.length ?? 0;
+      };
+      return {
+        all: totalOf(allRes),
+        pending: totalOf(pendingRes),
+        paid: totalOf(paidRes),
+        rejected: totalOf(failedRes) + totalOf(refundedRes),
+      };
+    },
     staleTime: 15_000,
     refetchInterval: isActive ? 20_000 : false,
     refetchIntervalInBackground: false,
@@ -99,21 +180,28 @@ export function PaymentVerificationHub({ initialResponse, isActive = true }: Pro
 
   const rawItems = useMemo(() => response?.items ?? [], [response?.items]);
 
-  // Hitung jumlah item per kategori dari keseluruhan data yang ada
+  // Pakai jumlah global dari server, dan jatuh ke snapshot SSR awal sementara query berjalan.
   const counts = useMemo(() => {
-    const all = rawItems.length;
+    if (globalCounts) return globalCounts;
+
+    const fallbackItems = initialResponse?.items ?? [];
     let pending = 0;
     let paid = 0;
     let rejected = 0;
 
-    for (const item of rawItems) {
+    for (const item of fallbackItems) {
       if (item.status === "PENDING_VERIFICATION") pending++;
       else if (item.status === "PAID") paid++;
       else if (item.status === "FAILED" || item.status === "REFUNDED") rejected++;
     }
 
-    return { all, pending, paid, rejected };
-  }, [rawItems]);
+    return {
+      all: initialResponse?.pagination?.total ?? fallbackItems.length,
+      pending,
+      paid,
+      rejected,
+    };
+  }, [globalCounts, initialResponse]);
 
   // Client-side fallback filter
   const displayedItems = useMemo(() => {
@@ -149,8 +237,10 @@ export function PaymentVerificationHub({ initialResponse, isActive = true }: Pro
   }
 
   function handleVerifySuccess(updated: AdminPaymentItem, action: "APPROVE" | "REJECT") {
-    // Invalidate react-query cache to refresh payment list
+    // Invalidate react-query cache & segarkan data server halaman pemesanan.
     queryClient.invalidateQueries({ queryKey: ["adminPayments"] });
+    queryClient.invalidateQueries({ queryKey: ["adminPaymentCounts"] });
+    router.refresh();
 
     const bookingCode = updated.booking?.bookingCode || "booking";
     if (action === "APPROVE") {
@@ -257,7 +347,7 @@ export function PaymentVerificationHub({ initialResponse, isActive = true }: Pro
           <TableBody>
             {displayedItems.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-12 text-center text-ink-soft">
+                <TableCell colSpan={5} className="py-12 text-center text-ink-soft">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <IconCreditCard className="h-8 w-8 text-ink-soft/60" />
                     <p className="text-body font-medium text-ink">
@@ -325,7 +415,7 @@ export function PaymentVerificationHub({ initialResponse, isActive = true }: Pro
                           {formatRupiah(payment.totalAmount)}
                         </span>
                         <span className="text-micro text-ink-soft tabular-nums">
-                          {PAYMENT_METHOD_LABEL[payment.method] || payment.method} Â· Tarif: {formatRupiah(payment.baseAmount)}
+                          {PAYMENT_METHOD_LABEL[payment.method] || payment.method} · Tarif: {formatRupiah(payment.baseAmount)}
                         </span>
                       </div>
                     </TableCell>

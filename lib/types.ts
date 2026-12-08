@@ -90,6 +90,7 @@ export type Booking = {
   tariffStatus: string;
   serviceType: string;
   pickupRoute: string | null;
+  customerRequest?: string | null;
   quotedAmount?: number | null;
   /* Total yang dikunci saat admin menetapkan tarif: subtotal katalog ditambah
      seluruh penyesuaian yang masih berlaku. Null selama tarif belum ditetapkan. */

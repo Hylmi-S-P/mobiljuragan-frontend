@@ -60,13 +60,13 @@ export function DriverAllocationCard({
 
   const activeDriverLabel = assignedDriver?.label || (assignedDriverName?.trim() ? assignedDriverName : null);
   const hasAssignedDriver = Boolean(activeDriverLabel);
-  const currentAssignedSlug = assignedDriver?.id ?? selectedDriverId;
+  const currentAssignedId = assignedDriver?.uuid ?? assignedDriver?.id ?? selectedDriverId;
 
-  const [syncedAssignedSlug, setSyncedAssignedSlug] = useState(currentAssignedSlug);
-  const [draftDriverId, setDraftDriverId] = useState(currentAssignedSlug);
-  if (syncedAssignedSlug !== currentAssignedSlug) {
-    setSyncedAssignedSlug(currentAssignedSlug);
-    setDraftDriverId(currentAssignedSlug);
+  const [syncedAssignedId, setSyncedAssignedId] = useState(currentAssignedId);
+  const [draftDriverId, setDraftDriverId] = useState(currentAssignedId);
+  if (syncedAssignedId !== currentAssignedId) {
+    setSyncedAssignedId(currentAssignedId);
+    setDraftDriverId(currentAssignedId);
   }
 
   if (!isDriverService) {
@@ -114,10 +114,8 @@ export function DriverAllocationCard({
           <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-center">
             <select
               id="driver-select-card"
-              /* Nilai pilihan memakai slug `driver.id`, sedangkan `selectedDriverId`
-                 bisa berisi UUID dari pesanan. Yang ditampilkan adalah slug supaya
-                 supir yang sudah ditugaskan tetap terpilih, bukan kembali ke
-                 placeholder setelah halaman dimuat ulang. */
+              /* Nilai pilihan memakai UUID supir agar seragam dengan `booking.driverId`
+                 yang disimpan di server. */
               value={draftDriverId}
               onChange={(e) => setDraftDriverId(e.target.value)}
               disabled={disabled || isPending}
@@ -125,11 +123,12 @@ export function DriverAllocationCard({
             >
               <option value="">-- Pilih Supir Siaga --</option>
               {eligibleDrivers.map((driver) => {
+                const driverValue = driver.uuid ?? driver.id;
                 const cocokRute = isLuarKota
                   ? driver.route === "luar_kota"
                   : driver.route === "dalam_kota";
                 return (
-                  <option key={driver.id} value={driver.id}>
+                  <option key={driverValue} value={driverValue}>
                     {driver.label} ({driver.route === "luar_kota" ? "Luar Kota" : "Dalam Kota"})
                     {cocokRute ? "" : " (beda rute)"}
                   </option>
@@ -142,7 +141,7 @@ export function DriverAllocationCard({
                 type="button"
                 variant="confirm"
                 size="md"
-                disabled={isPending || !draftDriverId || draftDriverId === currentAssignedSlug}
+                disabled={isPending || !draftDriverId || draftDriverId === currentAssignedId}
                 onClick={() => onAssignDriver(draftDriverId)}
               >
                 {isPending ? "Menyimpan..." : "Tugaskan Supir"}
