@@ -5,13 +5,13 @@ export type NavEntry = NavLink | NavGroup;
 export const WORKSPACE_NAME = "CV. Mobil Juragan Express Transport";
 export const WORKSPACE_ROLE = "Portal Super Admin";
 
-/* Grup "Manajemen Armada" tidak punya halaman sendiri, jadi kepala grup
+/* Grup "Armada" tidak punya halaman sendiri, jadi kepala grup
    dirender sebagai tombol akordeon, bukan tautan. */
 export const NAV_ENTRIES: NavEntry[] = [
   { label: "Dashboard", href: "/" },
   { label: "Pemesanan Masuk", href: "/bookings" },
   {
-    label: "Manajemen Armada",
+    label: "Armada",
     items: [
       { label: "Katalog", href: "/fleet/catalog" },
       { label: "Kalender Armada", href: "/fleet/calendar" },
