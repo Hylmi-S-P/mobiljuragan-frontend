@@ -20,10 +20,12 @@ export async function GET(
   }
 
   const { path } = await params;
-  const key = (path ?? []).map((segment) => encodeURIComponent(segment)).join("/");
-  if (!key || key.includes("..")) {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const WEBP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/i;
+  if (!path || path.length !== 2 || !UUID_RE.test(path[0]) || !WEBP_UUID_RE.test(path[1])) {
     return new NextResponse("Nama berkas tidak valid.", { status: 400 });
   }
+  const key = `${encodeURIComponent(path[0])}/${encodeURIComponent(path[1])}`;
 
   let upstream: Response;
   try {
@@ -53,12 +55,19 @@ export async function GET(
    * yang dipakai bergantian, cache peramban membuat berkas bisa dibuka orang
    * berikutnya tanpa melewati pemeriksaan sesi.
    */
+  const rawType = (upstream.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const ALLOWED_TYPES = new Set(["image/webp", "image/png", "image/jpeg", "application/pdf"]);
+  const isAllowed = ALLOWED_TYPES.has(rawType);
+  const safeContentType = isAllowed ? rawType : "application/octet-stream";
+
   return new NextResponse(upstream.body, {
     headers: {
-      "Content-Type": upstream.headers.get("content-type") ?? "application/octet-stream",
+      "Content-Type": safeContentType,
+      ...(isAllowed ? {} : { "Content-Disposition": "attachment" }),
       ...(contentLength ? { "Content-Length": contentLength } : {}),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
     },
   });
 }

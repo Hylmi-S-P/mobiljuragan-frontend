@@ -2,7 +2,7 @@
 
 import { useToast } from "@/components/ui/useToast";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { API_BASE_URL, apiClient, getClientToken } from "@/lib/axios";
+import { API_BASE_URL, apiClient } from "@/lib/axios";
 
 import { replyToTicketAction } from "@/app/actions";
 import { Button } from "@/components/ui/Button";
@@ -214,7 +214,6 @@ export function TicketWorkspace({ initialTickets, initialMessages }: Props) {
         return;
       }
 
-      const token = getClientToken();
       let shouldStop = false;
 
       try {
@@ -222,9 +221,9 @@ export function TicketWorkspace({ initialTickets, initialMessages }: Props) {
           `${API_BASE_URL}/admin/tickets/${encodeURIComponent(ticketId)}/events`,
           {
             method: "GET",
+            credentials: "same-origin",
             headers: {
               Accept: "text/event-stream",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             signal: controller.signal,
           },

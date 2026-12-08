@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import {
   apiAdminLogin,
+  apiAdminLogout,
   apiCreateAdminAccount,
   apiUpdateAdminAccount,
   apiDeleteAdminAccount,
@@ -132,13 +133,6 @@ export async function loginAction(
     secure,
     // Tanpa pilihan ingat sesi, cookie dihapus saat browser ditutup.
     // JWT backend tetap kedaluwarsa setelah 1 jam meski cookie masih ada.
-    ...(rememberMe ? { maxAge: 60 * 60 * 24 * 7 } : {}),
-  });
-  cookieStore.set("client_token", token, {
-    httpOnly: false,
-    sameSite: "lax",
-    path: "/",
-    secure,
     ...(rememberMe ? { maxAge: 60 * 60 * 24 * 7 } : {}),
   });
 
@@ -729,6 +723,80 @@ export async function deleteDriverAction(
   return { success: true, message: "Supir berhasil dinonaktifkan dari roster." };
 }
 
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().split("%")[0].toLowerCase();
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    const parts = ip.split(".").map((n) => Number(n));
+    if (parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [b1, b2, b3] = parts;
+    if (b1 === 0 || b1 === 10 || b1 === 127) return true;
+    if (b1 === 100 && b2 >= 64 && b2 <= 127) return true;
+    if (b1 === 169 && b2 === 254) return true;
+    if (b1 === 172 && b2 >= 16 && b2 <= 31) return true;
+    if (b1 === 192 && b2 === 168) return true;
+    if (b1 === 192 && b2 === 0 && (b3 === 0 || b3 === 2)) return true;
+    if (b1 === 198 && (b2 === 18 || b2 === 19 || (b2 === 51 && b3 === 100))) return true;
+    if (b1 === 203 && b2 === 0 && b3 === 113) return true;
+    if (b1 >= 224) return true;
+    return false;
+  }
+
+  if (ip === "::" || ip === "::1") return true;
+  if (ip.startsWith("::ffff:")) {
+    const mapped = ip.slice(7);
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mapped)) return isPrivateOrReservedIp(mapped);
+    return true;
+  }
+  const first = ip.split(":")[0];
+  if (first && /^[0-9a-f]{1,4}$/.test(first)) {
+    const v = parseInt(first, 16);
+    if ((v & 0xfe00) === 0xfc00 || (v & 0xffc0) === 0xfe80 || (v & 0xff00) === 0xff00) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateGatewayUrlInput(rawUrl: string, label: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return `${label} bukan URL yang valid.`;
+  }
+
+  if (parsed.username || parsed.password) {
+    return `${label} tidak boleh memuat kredensial pada URL.`;
+  }
+
+  if (parsed.origin === "http://localhost:20128" || parsed.origin === "http://127.0.0.1:20128") {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") {
+    return `${label} eksternal wajib menggunakan HTTPS.`;
+  }
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "metadata" ||
+    host === "metadata.google.internal" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return `${label} tidak boleh mengarah ke host internal atau metadata jaringan.`;
+  }
+
+  if ((host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) && isPrivateOrReservedIp(host)) {
+    return `${label} tidak boleh mengarah ke alamat IP privat atau cadangan.`;
+  }
+
+  return null;
+}
+
 /**
  * Server Action untuk memperbarui konfigurasi AI Gateway, model, dan mitigasi kuota.
  */
@@ -740,7 +808,11 @@ export async function updateAiConfigAction(
 
   if (formData.has("gatewayUrl")) {
     const v = String(formData.get("gatewayUrl") ?? "").trim();
-    if (v) payload.gatewayUrl = v;
+    if (v) {
+      const errMsg = validateGatewayUrlInput(v, "URL Gateway");
+      if (errMsg) return { success: false, message: errMsg };
+      payload.gatewayUrl = v;
+    }
   }
   if (formData.has("apiKey")) {
     const v = String(formData.get("apiKey") ?? "").trim();
@@ -756,7 +828,11 @@ export async function updateAiConfigAction(
   }
   if (formData.has("fallbackGatewayUrl")) {
     const v = String(formData.get("fallbackGatewayUrl") ?? "").trim();
-    if (v) payload.fallbackGatewayUrl = v;
+    if (v) {
+      const errMsg = validateGatewayUrlInput(v, "URL Gateway Cadangan");
+      if (errMsg) return { success: false, message: errMsg };
+      payload.fallbackGatewayUrl = v;
+    }
   }
   if (formData.has("fallbackApiKey")) {
     const v = String(formData.get("fallbackApiKey") ?? "").trim();
@@ -766,18 +842,35 @@ export async function updateAiConfigAction(
     payload.autoFallbackEnabled = formData.get("autoFallbackEnabled") === "on";
   }
   if (formData.has("proxyUrl")) {
-    payload.proxyUrl = String(formData.get("proxyUrl") ?? "").trim();
+    const v = String(formData.get("proxyUrl") ?? "").trim();
+    if (v) {
+      const errMsg = validateGatewayUrlInput(v, "URL Proxy");
+      if (errMsg) return { success: false, message: errMsg };
+    }
+    payload.proxyUrl = v;
   }
   if (formData.has("systemPrompt")) {
     payload.systemPrompt = String(formData.get("systemPrompt") ?? "").trim();
   }
   if (formData.has("temperature")) {
-    const t = parseFloat(String(formData.get("temperature") ?? ""));
-    if (!Number.isNaN(t)) payload.temperature = t;
+    const rawT = String(formData.get("temperature") ?? "").trim();
+    if (rawT) {
+      const t = Number(rawT);
+      if (!Number.isFinite(t) || t < 0 || t > 2) {
+        return { success: false, message: "Temperature harus berada di antara 0 dan 2." };
+      }
+      payload.temperature = t;
+    }
   }
   if (formData.has("maxTokens")) {
-    const m = parseInt(String(formData.get("maxTokens") ?? ""), 10);
-    if (!Number.isNaN(m)) payload.maxTokens = m;
+    const rawM = String(formData.get("maxTokens") ?? "").trim();
+    if (rawM) {
+      const m = Number(rawM);
+      if (!Number.isInteger(m) || m < 64 || m > 8192) {
+        return { success: false, message: "Max tokens harus bilangan bulat antara 64 dan 8192." };
+      }
+      payload.maxTokens = m;
+    }
   }
   if (formData.has("enableRag")) {
     const v = formData.get("enableRag");
@@ -1278,6 +1371,10 @@ export async function completeVehicleServiceAction(
 // Menghapus cookie sesi staf/admin dan mengembalikan tampilan ke halaman masuk.
 export async function logoutAction(): Promise<void> {
   const cookieStore = await cookies();
+  const token = cookieStore.get("admin_token")?.value;
+  if (token) {
+    await apiAdminLogout(token).catch(() => undefined);
+  }
   cookieStore.delete("admin_token");
   cookieStore.delete("client_token");
   redirect("/login");

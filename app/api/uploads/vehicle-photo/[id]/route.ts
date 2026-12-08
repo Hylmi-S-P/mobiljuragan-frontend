@@ -21,7 +21,7 @@ export async function POST(
   }
 
   const { id } = await konteks.params;
-  if (!id || id.includes("/") || id.includes("..")) {
+  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     return NextResponse.json(
       { success: false, message: "Identitas armada tidak valid." },
       { status: 400 },

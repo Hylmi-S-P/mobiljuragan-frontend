@@ -72,29 +72,46 @@ export async function GET(
   }
 
   if (!balasan.ok || !balasan.body) {
-    /* Pesan dari backend diteruskan apa adanya supaya penyebabnya jelas —
-       misalnya sesi kedaluwarsa atau berkasnya memang tidak ada. */
-    const teks = await balasan.text().catch(() => "");
-    return new NextResponse(teks || "Gagal mengambil berkas dokumen.", {
-      status: balasan.status || 502,
-      headers: { "Content-Type": balasan.headers.get("content-type") ?? "application/json" },
-    });
+    const jsonErr = (await balasan.json().catch(() => null)) as {
+      error?: { code?: string; message?: string };
+      message?: string;
+    } | null;
+    return NextResponse.json(
+      {
+        error: {
+          code: jsonErr?.error?.code || "DOCUMENT_FETCH_FAILED",
+          message:
+            jsonErr?.error?.message || jsonErr?.message || "Gagal mengambil berkas dokumen.",
+        },
+      },
+      { status: balasan.status || 502 },
+    );
   }
 
   const namaBerkas = ambilNamaBerkas(balasan.headers.get("content-disposition"), id);
   const contentLength = balasan.headers.get("content-length");
+  const rawType = (balasan.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const ALLOWED_DOC_TYPES = new Set([
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ]);
+  const isAllowed = ALLOWED_DOC_TYPES.has(rawType);
+  const safeContentType = isAllowed ? rawType : "application/octet-stream";
+  const dispositionType = isAllowed ? "inline" : "attachment";
 
   return new NextResponse(balasan.body, {
     status: 200,
     headers: {
-      "Content-Type": balasan.headers.get("content-type") ?? "application/octet-stream",
+      "Content-Type": safeContentType,
       ...(contentLength ? { "Content-Length": contentLength } : {}),
-      "Content-Disposition": `inline; filename="${namaBerkas}"`,
+      "Content-Disposition": `${dispositionType}; filename="${namaBerkas}"`,
       /* Berkas legal perusahaan bisa berubah tanpa pemberitahuan, jadi jangan
          disimpan peramban lebih lama dari sesi ini. */
       "Cache-Control": "private, no-store",
       /* Peramban tidak boleh menebak tipe isi dari ekstensi. */
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
     },
   });
 }

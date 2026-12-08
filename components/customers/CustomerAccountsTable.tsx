@@ -28,6 +28,8 @@ const LABEL_AKSI: Record<string, string> = {
   PASSWORD_LOGIN_SUCCESS: "Masuk dengan kata sandi",
   PASSWORD_LOGIN_FAILED: "Kata sandi salah",
   SESSIONS_REVOKED: "Sesi dicabut",
+  ACCOUNT_STATUS_CHANGED: "Status akun diubah",
+  ACCOUNT_UNLOCKED: "Kunci dibuka",
 };
 
 /**

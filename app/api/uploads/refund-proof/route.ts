@@ -24,29 +24,43 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!request.body) {
+  const MAX_REFUND_PROOF_BYTES = 5 * 1024 * 1024;
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 6 * 1024 * 1024) {
+    return NextResponse.json(
+      { success: false, message: "Ukuran berkas bukti transfer maksimal 5 MB." },
+      { status: 413 },
+    );
+  }
+
+  const incoming = await request.formData().catch(() => null);
+  const file = incoming?.get("file");
+  if (!(file instanceof File) || file.size === 0) {
     return NextResponse.json(
       { success: false, message: "Berkas gambar tidak boleh kosong." },
       { status: 400 },
     );
   }
 
-  const contentLength = request.headers.get("content-length");
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": contentType,
-    ...(contentLength ? { "Content-Length": contentLength } : {}),
-  };
+  if (file.size > MAX_REFUND_PROOF_BYTES) {
+    return NextResponse.json(
+      { success: false, message: "Ukuran berkas bukti transfer maksimal 5 MB." },
+      { status: 413 },
+    );
+  }
+
+  const outbound = new FormData();
+  outbound.append("file", file, file.name);
+  outbound.append("kategori", "PAYMENT_PROOF");
 
   let upstream: Response;
   try {
     upstream = await fetch(`${API_BASE_URL}/media`, {
       method: "POST",
-      headers,
-      body: request.body,
+      headers: { Authorization: `Bearer ${token}` },
+      body: outbound,
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
-      duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    });
   } catch {
     return NextResponse.json(
       { success: false, message: "Gagal menghubungi server untuk mengunggah bukti transfer." },

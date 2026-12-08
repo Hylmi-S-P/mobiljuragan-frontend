@@ -13,16 +13,19 @@
  * Fungsi ini menyisipkan alamat asal API kalau tautannya relatif. Tautan yang
  * sudah absolut, data URL, atau blob URL dibiarkan apa adanya.
  */
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+
 export function tautanMedia(url: string | null | undefined): string | null {
   if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith("//")) return null;
 
-  if (
-    url.startsWith("http://") ||
-    url.startsWith("https://") ||
-    url.startsWith("data:") ||
-    url.startsWith("blob:")
-  ) {
-    return url;
+  if (trimmed.startsWith("data:")) {
+    return SAFE_DATA_IMAGE_RE.test(trimmed) ? trimmed : null;
+  }
+
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("blob:")) {
+    return trimmed;
   }
 
   /*
@@ -34,5 +37,5 @@ export function tautanMedia(url: string | null | undefined): string | null {
     (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000/api/v1");
   const asal = apiUrl.replace(/\/api\/v1\/?$/, "");
 
-  return `${asal}${url.startsWith("/") ? url : `/${url}`}`;
+  return `${asal}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
 }

@@ -510,6 +510,8 @@ export function LepasKunciDocumentReviewCard({ booking, onDocumentUpdated }: Pro
                 <iframe
                   src={previewModalUrl}
                   title={previewModalTitle}
+                  sandbox=""
+                  referrerPolicy="no-referrer"
                   className="h-[65vh] w-full rounded border border-rule"
                 />
               )}
