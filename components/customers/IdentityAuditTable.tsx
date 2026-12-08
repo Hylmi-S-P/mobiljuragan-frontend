@@ -15,6 +15,8 @@ const LABEL_AKSI: Record<string, string> = {
   PASSWORD_LOGIN_SUCCESS: "Masuk dengan kata sandi",
   PASSWORD_LOGIN_FAILED: "Kata sandi salah",
   SESSIONS_REVOKED: "Sesi dicabut",
+  ACCOUNT_STATUS_CHANGED: "Status akun diubah",
+  ACCOUNT_UNLOCKED: "Kunci dibuka",
 };
 
 const NADA_AKSI: Record<string, "neutral" | "pending" | "danger" | "available"> = {
@@ -25,6 +27,8 @@ const NADA_AKSI: Record<string, "neutral" | "pending" | "danger" | "available"> 
   PASSWORD_SET: "available",
   PASSWORD_LOGIN_FAILED: "danger",
   SESSIONS_REVOKED: "neutral",
+  ACCOUNT_STATUS_CHANGED: "pending",
+  ACCOUNT_UNLOCKED: "available",
   PASSWORD_LOGIN_SUCCESS: "neutral",
 };
 

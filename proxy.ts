@@ -31,24 +31,29 @@ export async function proxy(request: NextRequest) {
       signal: AbortSignal.timeout(2500),
     });
 
+    if (res.status === 401 || res.status === 403) {
+      return redirectToLogin(request, true);
+    }
+
     if (!res.ok) {
-      return redirectToLogin(request);
+      return redirectToLogin(request, false, "unavailable");
     }
   } catch {
-    // Biarkan layout berjalan agar error boundary halaman bisa menjelaskan gangguan jaringan.
-    return NextResponse.next();
+    return redirectToLogin(request, false, "unavailable");
   }
 
   return NextResponse.next();
 }
 
-function redirectToLogin(request: NextRequest) {
+function redirectToLogin(request: NextRequest, clearSessionCookie = true, reason?: string) {
   const url = request.nextUrl.clone();
   url.pathname = "/login";
-  url.search = "";
+  url.search = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   const response = NextResponse.redirect(url);
-  // Bersihkan cookie sesi yang sudah tidak valid supaya tidak ikut terkirim lagi.
-  response.cookies.delete("admin_token");
+  if (clearSessionCookie) {
+    // Bersihkan cookie sesi yang sudah tidak valid supaya tidak ikut terkirim lagi.
+    response.cookies.delete("admin_token");
+  }
   response.cookies.delete("client_token");
   return response;
 }

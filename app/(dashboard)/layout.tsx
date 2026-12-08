@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { getCurrentAdminProfile } from "@/lib/api";
 import { getNavCounts } from "@/lib/navCounts";
@@ -10,11 +11,15 @@ export default async function DashboardLayout({ children }: { children: React.Re
     getCurrentAdminProfile(),
   ]);
 
+  if (!adminProfile) {
+    redirect("/login");
+  }
+
   return (
     <DashboardShell
       navCounts={navCounts}
       navDetails={navDetails}
-      userRole={adminProfile?.role ?? "ADMIN"}
+      userRole={adminProfile.role}
       adminProfile={adminProfile}
     >
       {children}

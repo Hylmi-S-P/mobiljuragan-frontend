@@ -92,7 +92,9 @@ export function AdminAccountsTable({ initialAccounts }: Props) {
 
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
-      const res = await apiClient.patch(`/admin/users/${id}`, { isActive: active });
+      const res = await apiClient.patch(`/admin/users/${encodeURIComponent(id)}`, {
+        isActive: active,
+      });
       return res.data;
     },
     onMutate: async ({ id, active }) => {

@@ -26,6 +26,19 @@ export class ApiError extends Error {
   }
 }
 
+const SAFE_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const SAFE_ENTITY_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function assertSafePathId(id: string, strictUuid = true): string {
+  const trimmed = id.trim();
+  const valid = strictUuid ? SAFE_UUID_RE.test(trimmed) : SAFE_ENTITY_ID_RE.test(trimmed);
+  if (!valid) {
+    throw new ApiError(400, "INVALID_ID", "Penanda data tidak valid.");
+  }
+  return encodeURIComponent(trimmed);
+}
+
 // Mengembalikan undefined jika dipanggil di luar konteks request Next.js.
 export async function getSessionToken(): Promise<string | undefined> {
   try {
@@ -92,6 +105,15 @@ export async function apiAdminLogin(username: string, password: string, remember
     token: string;
     user: { id: string; fullName: string; username?: string | null; phoneNumber?: string | null; role: string };
   };
+}
+
+export async function apiAdminLogout(token: string): Promise<void> {
+  await fetch(`${API_BASE_URL}/admin/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(3000),
+  });
 }
 
 // Menyelaraskan enum role Prisma backend (SUPER_ADMIN / ADMIN) ke model peran dashboard.
@@ -201,7 +223,8 @@ export async function apiUpdateAdminAccount(
   const backendRole =
     data.role !== undefined ? (data.role === "super_admin" ? "SUPER_ADMIN" : "ADMIN") : undefined;
 
-  const res = await fetch(`${API_BASE_URL}/admin/users/${id}`, {
+  const safeId = assertSafePathId(id, true);
+  const res = await fetch(`${API_BASE_URL}/admin/users/${safeId}`, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -234,8 +257,9 @@ export async function apiUpdateAdminAccount(
 // supaya Server Action bisa menampilkan sebabnya ke pengguna.
 export async function apiDeleteAdminAccount(id: string) {
   const token = await getSessionToken();
+  const safeId = assertSafePathId(id, true);
 
-  const res = await fetch(`${API_BASE_URL}/admin/users/${id}`, {
+  const res = await fetch(`${API_BASE_URL}/admin/users/${safeId}`, {
     method: "DELETE",
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -1267,11 +1291,12 @@ export async function apiCreateVehicle(payload: VehiclePayload) {
  */
 export async function apiUnggahFotoKendaraan(id: string, berkas: File): Promise<string> {
   const token = await getSessionToken();
+  const safeId = assertSafePathId(id, false);
 
   const form = new FormData();
   form.append("file", berkas, berkas.name);
 
-  const res = await fetch(`${API_BASE_URL}/admin/vehicles/${id}/photo`, {
+  const res = await fetch(`${API_BASE_URL}/admin/vehicles/${safeId}/photo`, {
     method: "POST",
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: form,
@@ -1656,8 +1681,9 @@ export async function apiUnggahTemplate(data: {
 
 export async function apiAktifkanVersi(id: string): Promise<VersiTemplate> {
   const token = await getSessionToken();
+  const safeId = assertSafePathId(id, true);
 
-  const res = await fetch(`${API_BASE_URL}/admin/document-templates/${id}/aktifkan`, {
+  const res = await fetch(`${API_BASE_URL}/admin/document-templates/${safeId}/aktifkan`, {
     method: "POST",
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
