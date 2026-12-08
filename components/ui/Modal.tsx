@@ -17,10 +17,42 @@ type ModalProps = {
 const FOCUSABLE =
   "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
+/* Stack modal aktif agar kunci scroll tidak tertimpa saat beberapa modal terbuka
+   bertumpuk dan hanya modal paling atas yang merespons tombol keyboard. */
+const activeModalStack: string[] = [];
+let overflowBeforeLock = "";
+
+function lockBodyScroll(id: string) {
+  if (activeModalStack.length === 0) {
+    overflowBeforeLock =
+      document.body.style.overflow === "hidden" ? "" : document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  if (!activeModalStack.includes(id)) {
+    activeModalStack.push(id);
+  }
+}
+
+function unlockBodyScroll(id: string) {
+  const index = activeModalStack.lastIndexOf(id);
+  if (index !== -1) {
+    activeModalStack.splice(index, 1);
+  }
+  if (activeModalStack.length === 0) {
+    document.body.style.overflow = overflowBeforeLock;
+    overflowBeforeLock = "";
+  }
+}
+
 export function Modal({ open, onClose, title, description, children, footer }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const titleId = useId();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   /* Portal hanya bisa dirender di klien. Tanpa penanda ini, render sisi server
      tidak punya `document` dan akan gagal.
@@ -36,17 +68,21 @@ export function Modal({ open, onClose, title, description, children, footer }: M
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !terpasang) return;
 
     const panel = panelRef.current;
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    lockBodyScroll(titleId);
+
     const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
     if (first) first.focus();
     else panel?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
+      if (activeModalStack[activeModalStack.length - 1] !== titleId) return;
+
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panel) return;
@@ -65,16 +101,14 @@ export function Modal({ open, onClose, title, description, children, footer }: M
       }
     }
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     document.addEventListener("keydown", handleKeyDown);
 
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
+      unlockBodyScroll(titleId);
       restoreFocusRef.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open, terpasang, titleId]);
 
   if (!open || !terpasang) return null;
 
